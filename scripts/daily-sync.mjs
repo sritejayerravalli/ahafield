@@ -3,10 +3,10 @@ import crypto from "node:crypto";
 const {
   SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY,
-  GROQ_API_KEY
+  GEMINI_API_KEY
 } = process.env;
 
-const GROQ_MODEL = "llama-3.3-70b-versatile";
+const GEMINI_MODEL = "gemini-2.0-flash";
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   throw new Error("Supabase secrets are missing");
@@ -36,55 +36,54 @@ async function database(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-async function createGroqDraft(source, content, changeEventId) {
-  if (!GROQ_API_KEY) {
-    console.log("Groq key is missing; draft was not created.");
-    return;
+async function createGeminiDraft(source, content, changeEventId) {
+  if (!GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is missing");
   }
 
-  const response = await fetch(
-    "https://api.groq.com/openai/v1/chat/completions",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${GROQ_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0.1,
-        response_format: {
-          type: "json_object"
-        },
-        messages: [
-          {
-            role: "system",
-            content:
-              "Use only the supplied official source. Do not invent facts. Return JSON with exactly two fields: title and draft_text."
-          },
-          {
-            role: "user",
-            content: `Official source name: ${source.name}
-Official URL: ${source.url}
+  const endpoint =
+    `https://generativelanguage.googleapis.com/v1beta/models/` +
+    `${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            {
+              text: `Use only this official source. Do not invent facts.
+Return valid JSON with exactly two fields: title and draft_text.
+
+Source name: ${source.name}
+Source URL: ${source.url}
 
 Source content:
 ${content.slice(0, 12000)}`
-          }
-        ]
-      })
-    }
-  );
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json"
+      }
+    })
+  });
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Groq error ${response.status}: ${message}`);
+    throw new Error(`Gemini error ${response.status}: ${message}`);
   }
 
   const result = await response.json();
-  const text = result.choices?.[0]?.message?.content;
+  const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
 
   if (!text) {
-    throw new Error("Groq returned no draft");
+    throw new Error("Gemini returned no draft");
   }
 
   const draft = JSON.parse(text);
@@ -95,7 +94,7 @@ ${content.slice(0, 12000)}`
       change_event_id: changeEventId,
       title: draft.title,
       draft_text: draft.draft_text,
-      model_name: GROQ_MODEL,
+      model_name: GEMINI_MODEL,
       verification_status: "pending"
     })
   });
@@ -171,13 +170,13 @@ for (const source of sources) {
       })
     });
 
-    await createGroqDraft(
+    await createGeminiDraft(
       source,
       content,
       changeEvent[0].id
     );
 
-    console.log(`Processed: ${source.name}`);
+    console.log(`Drafted: ${source.name}`);
   } catch (error) {
     console.error(`Failed: ${source.name}`, error.message);
   }
