@@ -8,20 +8,24 @@ if (!url || !key) {
 }
 
 const base = `${url.replace(/\/$/, "")}/rest/v1/`;
+
 const headers = {
   apikey: key,
-  Authorization: `Bearer ${key}`,
   "Content-Type": "application/json"
 };
 
 async function database(path, options = {}) {
   const response = await fetch(base + path, {
     ...options,
-    headers: { ...headers, ...(options.headers || {}) }
+    headers: {
+      ...headers,
+      ...(options.headers || {})
+    }
   });
 
   if (!response.ok) {
-    throw new Error(`Supabase error ${response.status}`);
+    const message = await response.text();
+    throw new Error(`Supabase error ${response.status}: ${message}`);
   }
 
   return response.status === 204 ? null : response.json();
@@ -34,7 +38,9 @@ const sources = await database(
 for (const source of sources) {
   try {
     const response = await fetch(source.url, {
-      headers: { "User-Agent": "AhaField-source-monitor/1.0" }
+      headers: {
+        "User-Agent": "AhaField-source-monitor/1.0"
+      }
     });
 
     if (!response.ok) {
@@ -42,6 +48,7 @@ for (const source of sources) {
     }
 
     const content = (await response.text()).slice(0, 200000);
+
     const hash = crypto
       .createHash("sha256")
       .update(content)
@@ -58,7 +65,9 @@ for (const source of sources) {
 
     const snapshot = await database("source_snapshots", {
       method: "POST",
-      headers: { Prefer: "return=representation" },
+      headers: {
+        Prefer: "return=representation"
+      },
       body: JSON.stringify({
         source_id: source.id,
         content_hash: hash,
@@ -71,7 +80,9 @@ for (const source of sources) {
       method: "POST",
       body: JSON.stringify({
         source_id: source.id,
-        change_type: previous[0] ? "content_changed" : "first_snapshot",
+        change_type: previous[0]
+          ? "content_changed"
+          : "first_snapshot",
         summary: `New content detected from ${source.name}`,
         old_snapshot_id: previous[0]?.id || null,
         new_snapshot_id: snapshot[0].id,
