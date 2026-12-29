@@ -1,16 +1,21 @@
 import crypto from "node:crypto";
 
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const {
+  SUPABASE_URL,
+  SUPABASE_SERVICE_ROLE_KEY,
+  GROQ_API_KEY
+} = process.env;
 
-if (!url || !key) {
+const GROQ_MODEL = "llama-3.3-70b-versatile";
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   throw new Error("Supabase secrets are missing");
 }
 
-const base = `${url.replace(/\/$/, "")}/rest/v1/`;
+const base = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/`;
 
 const headers = {
-  apikey: key,
+  apikey: SUPABASE_SERVICE_ROLE_KEY,
   "Content-Type": "application/json"
 };
 
@@ -29,6 +34,71 @@ async function database(path, options = {}) {
   }
 
   return response.status === 204 ? null : response.json();
+}
+
+async function createGroqDraft(source, content, changeEventId) {
+  if (!GROQ_API_KEY) {
+    console.log("Groq key is missing; draft was not created.");
+    return;
+  }
+
+  const response = await fetch(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${GROQ_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0.1,
+        response_format: {
+          type: "json_object"
+        },
+        messages: [
+          {
+            role: "system",
+            content:
+              "Use only the supplied official source. Do not invent facts. Return JSON with exactly two fields: title and draft_text."
+          },
+          {
+            role: "user",
+            content: `Official source name: ${source.name}
+Official URL: ${source.url}
+
+Source content:
+${content.slice(0, 12000)}`
+          }
+        ]
+      })
+    }
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Groq error ${response.status}: ${message}`);
+  }
+
+  const result = await response.json();
+  const text = result.choices?.[0]?.message?.content;
+
+  if (!text) {
+    throw new Error("Groq returned no draft");
+  }
+
+  const draft = JSON.parse(text);
+
+  await database("content_drafts", {
+    method: "POST",
+    body: JSON.stringify({
+      change_event_id: changeEventId,
+      title: draft.title,
+      draft_text: draft.draft_text,
+      model_name: GROQ_MODEL,
+      verification_status: "pending"
+    })
+  });
 }
 
 const sources = await database(
@@ -76,8 +146,11 @@ for (const source of sources) {
       })
     });
 
-    await database("change_events", {
+    const changeEvent = await database("change_events", {
       method: "POST",
+      headers: {
+        Prefer: "return=representation"
+      },
       body: JSON.stringify({
         source_id: source.id,
         change_type: previous[0]
@@ -98,7 +171,13 @@ for (const source of sources) {
       })
     });
 
-    console.log(`Changed: ${source.name}`);
+    await createGroqDraft(
+      source,
+      content,
+      changeEvent[0].id
+    );
+
+    console.log(`Processed: ${source.name}`);
   } catch (error) {
     console.error(`Failed: ${source.name}`, error.message);
   }
