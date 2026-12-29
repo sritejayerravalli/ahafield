@@ -120,24 +120,30 @@ for (const source of sources) {
       })
     });
 
-    await database("content_drafts", {
-      method: "POST",
-      body: JSON.stringify({
-        change_event_id: changeEvent[0].id,
-        title: `Update detected: ${source.name}`,
-        draft_text: `A change was detected in the official source.
+    if (source.source_type === "official_news") {
+      await database("content_drafts", {
+        method: "POST",
+        body: JSON.stringify({
+          change_event_id: changeEvent[0].id,
+          title: `Update detected: ${source.name}`,
+          draft_text: `A change was detected in the official news source.
 
 Review the original source before publishing:
 ${source.url}
 
 Readable source content:
 ${content.slice(0, 5000)}`,
-        model_name: "manual-review",
-        verification_status: "pending"
-      })
-    });
+          model_name: "manual-review",
+          verification_status: "pending"
+        })
+      });
 
-    console.log(`Review record created: ${source.name}`);
+      console.log(`News review record created: ${source.name}`);
+    } else {
+      console.log(
+        `Documentation change stored for feature review: ${source.name}`
+      );
+    }
   } catch (error) {
     console.error(`Failed: ${source.name}`, error.message);
   }
