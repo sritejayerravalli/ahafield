@@ -33,6 +33,22 @@ async function database(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+function readableText(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 50000);
+}
+
 const sources = await database(
   "sources?active=eq.true&select=*&order=id.asc"
 );
@@ -49,7 +65,8 @@ for (const source of sources) {
       throw new Error(`Source returned ${response.status}`);
     }
 
-    const content = (await response.text()).slice(0, 200000);
+    const raw = await response.text();
+    const content = readableText(raw);
 
     const hash = crypto
       .createHash("sha256")
@@ -113,7 +130,7 @@ for (const source of sources) {
 Review the original source before publishing:
 ${source.url}
 
-Detected content:
+Readable source content:
 ${content.slice(0, 5000)}`,
         model_name: "manual-review",
         verification_status: "pending"
