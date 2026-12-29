@@ -2,11 +2,8 @@ import crypto from "node:crypto";
 
 const {
   SUPABASE_URL,
-  SUPABASE_SERVICE_ROLE_KEY,
-  GEMINI_API_KEY
+  SUPABASE_SERVICE_ROLE_KEY
 } = process.env;
-
-const GEMINI_MODEL = "gemini-2.0-flash";
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   throw new Error("Supabase secrets are missing");
@@ -34,70 +31,6 @@ async function database(path, options = {}) {
   }
 
   return response.status === 204 ? null : response.json();
-}
-
-async function createGeminiDraft(source, content, changeEventId) {
-  if (!GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is missing");
-  }
-
-  const endpoint =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              text: `Use only this official source. Do not invent facts.
-Return valid JSON with exactly two fields: title and draft_text.
-
-Source name: ${source.name}
-Source URL: ${source.url}
-
-Source content:
-${content.slice(0, 12000)}`
-            }
-          ]
-        }
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json"
-      }
-    })
-  });
-
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(`Gemini error ${response.status}: ${message}`);
-  }
-
-  const result = await response.json();
-  const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
-
-  if (!text) {
-    throw new Error("Gemini returned no draft");
-  }
-
-  const draft = JSON.parse(text);
-
-  await database("content_drafts", {
-    method: "POST",
-    body: JSON.stringify({
-      change_event_id: changeEventId,
-      title: draft.title,
-      draft_text: draft.draft_text,
-      model_name: GEMINI_MODEL,
-      verification_status: "pending"
-    })
-  });
 }
 
 const sources = await database(
@@ -170,13 +103,24 @@ for (const source of sources) {
       })
     });
 
-    await createGeminiDraft(
-      source,
-      content,
-      changeEvent[0].id
-    );
+    await database("content_drafts", {
+      method: "POST",
+      body: JSON.stringify({
+        change_event_id: changeEvent[0].id,
+        title: `Update detected: ${source.name}`,
+        draft_text: `A change was detected in the official source.
 
-    console.log(`Drafted: ${source.name}`);
+Review the original source before publishing:
+${source.url}
+
+Detected content:
+${content.slice(0, 5000)}`,
+        model_name: "manual-review",
+        verification_status: "pending"
+      })
+    });
+
+    console.log(`Review record created: ${source.name}`);
   } catch (error) {
     console.error(`Failed: ${source.name}`, error.message);
   }
